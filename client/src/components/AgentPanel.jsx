@@ -1,4 +1,16 @@
-import { AlertTriangle, Bot, CheckCircle2, Compass, Eye, Navigation, RotateCcw, Send, ShieldAlert } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Compass,
+  Crosshair,
+  Eye,
+  Navigation,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+} from 'lucide-react';
+import { CHENNAI_GEOFENCES, checkGeofenceBreach } from '../utils/geofence';
 
 const AGENT_META = {
   Vision_Agent: { label: 'Vision Agent', icon: Eye, badge: 'text-cyan-300 border-cyan-500/40 bg-cyan-500/15' },
@@ -10,7 +22,8 @@ const AGENT_META = {
 const AGENT_ORDER = ['Vision_Agent', 'Damage_Agent', 'Spatial_Agent', 'Planner_Agent'];
 
 /**
- * Displays the 4-Agent pipeline reasoning cards and Chennai Emergency Units dispatch list.
+ * Displays the 4-Agent pipeline reasoning cards and Chennai Emergency Units dispatch list
+ * with Geofence Breach badges and Focus on Map actions.
  */
 export default function AgentPanel({
   incidents,
@@ -21,6 +34,7 @@ export default function AgentPanel({
   deployingId,
   onResetUnits,
   resettingUnits,
+  onFocusUnit,
 }) {
   const selectedIncident = incidents.find((i) => i.id === selectedIncidentId);
   const filteredLogs = agentLogs.filter((l) => l.incident_id === selectedIncidentId);
@@ -46,7 +60,7 @@ export default function AgentPanel({
         )}
       </div>
 
-      <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1" aria-live="polite">
+      <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1" aria-live="polite">
         {latestByAgent.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-700 bg-slate-950/60 p-4 text-center text-xs text-slate-300">
             No agent logs yet for {selectedIncident?.zone_name || 'this sector'}. Click{' '}
@@ -100,41 +114,65 @@ export default function AgentPanel({
           </div>
         </div>
 
-        <div className="space-y-2 max-h-[225px] overflow-y-auto pr-1">
+        <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">
           {resources.map((unit) => {
             const isDeployed = unit.status === 'Deployed';
             const assignedInc = incidents.find((i) => i.id === unit.assigned_incident_id);
             const assignedLabel = assignedInc?.zone_name || unit.assigned_sector;
+            const breach = checkGeofenceBreach({ lat: unit.lat, lng: unit.lng }, CHENNAI_GEOFENCES);
+
             return (
               <div
                 key={unit.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-2"
+                className="flex flex-col gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-2"
               >
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold text-slate-100">{unit.unit_name}</div>
-                  <div className="truncate text-[11px] text-slate-300">
-                    {unit.type} • {unit.base_location}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-slate-100">{unit.unit_name}</div>
+                    <div className="truncate text-[11px] text-slate-300">
+                      {unit.type} • {unit.base_location}
+                    </div>
+                    {isDeployed && assignedLabel && (
+                      <div className="text-[11px] text-emerald-300">Assigned: {assignedLabel}</div>
+                    )}
+                    {isDeployed && breach.breached && (
+                      <div className="mt-1 inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-200">
+                        <AlertTriangle className="h-3 w-3 text-red-300" aria-hidden="true" />
+                        Geofence Breach: {breach.zones[0].name}
+                      </div>
+                    )}
                   </div>
-                  {isDeployed && assignedLabel && (
-                    <div className="text-[11px] text-emerald-300">Assigned: {assignedLabel}</div>
+
+                  {isDeployed ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Deployed
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={deployingId === unit.id || !selectedIncidentId}
+                      onClick={() => onDeployUnit(unit.id)}
+                      aria-label={`Deploy ${unit.unit_name} to ${selectedIncident?.zone_name || 'selected sector'}`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
+                    >
+                      <Send className="h-3 w-3" aria-hidden="true" />
+                      {deployingId === unit.id ? 'Deploying...' : 'Deploy Unit'}
+                    </button>
                   )}
                 </div>
 
-                {isDeployed ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Deployed
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={deployingId === unit.id || !selectedIncidentId}
-                    onClick={() => onDeployUnit(unit.id)}
-                    aria-label={`Deploy ${unit.unit_name} to ${selectedIncident?.zone_name || 'selected sector'}`}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
-                  >
-                    <Send className="h-3 w-3" aria-hidden="true" />
-                    {deployingId === unit.id ? 'Deploying...' : 'Deploy Unit'}
-                  </button>
+                {onFocusUnit && (
+                  <div className="flex justify-end border-t border-slate-800/80 pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onFocusUnit(unit)}
+                      aria-label={`Focus map on ${unit.unit_name}`}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-cyan-300 transition hover:border-cyan-400 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+                    >
+                      <Crosshair className="h-3 w-3" aria-hidden="true" />
+                      Focus on Map
+                    </button>
+                  </div>
                 )}
               </div>
             );

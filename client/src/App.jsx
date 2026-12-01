@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Activity, Cpu, Download, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, AlertTriangle, Cpu, Download, RefreshCw, ShieldCheck } from 'lucide-react';
 import AnnotatedViewer from './components/AnnotatedViewer';
-import ChennaiMap from './components/ChennaiMap';
+import NavicMap from './components/NavicMap';
 import AgentPanel from './components/AgentPanel';
 import Auth from './components/Auth';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -24,6 +24,7 @@ import {
   validateDeploymentPayload,
   validateTelemetryParams,
 } from './validation';
+import { CHENNAI_GEOFENCES, checkGeofenceBreach } from './utils/geofence';
 
 /**
  * Root NavIC-Guard Chennai application wrapped in an ErrorBoundary and Supabase Auth gate.
@@ -61,7 +62,7 @@ export default function App() {
 
 /**
  * Main dark-mode tactical command center coordinating NavIC perception,
- * GIS mapping, 4-agent reasoning, and Supabase/localStorage unit dispatch.
+ * pure Leaflet GIS + geofencing, 4-agent reasoning, and Supabase/localStorage unit dispatch.
  */
 export function Dashboard() {
   const [dashboard, setDashboard] = useState(INITIAL_FALLBACK_DATA);
@@ -80,6 +81,8 @@ export function Dashboard() {
   const [deployingId, setDeployingId] = useState(null);
   const [resettingUnits, setResettingUnits] = useState(false);
   const [validationError, setValidationError] = useState('');
+  const [focusTarget, setFocusTarget] = useState(null);
+  const [analyzedCoordinateAlert, setAnalyzedCoordinateAlert] = useState(null);
   const [edgeStats, setEdgeStats] = useState({ device: 'Jetson Orin Nano Edge', fps: 28.4, inference_ms: 35 });
 
   const loadPersistedState = useCallback(async () => {
@@ -156,8 +159,30 @@ export function Dashboard() {
     loadDashboard();
   }, [loadDashboard]);
 
+  const activeBreaches = useMemo(() => {
+    const alerts = [];
+
+    dashboard.resources
+      .filter((u) => u.status === 'Deployed')
+      .forEach((unit) => {
+        const result = checkGeofenceBreach({ lat: unit.lat, lng: unit.lng }, CHENNAI_GEOFENCES);
+        if (result.breached) {
+          alerts.push(
+            `${unit.unit_name} (${unit.base_location}) inside ${result.zones[0].name} (${Math.round(result.zones[0].distanceMeters)}m / ${result.zones[0].radiusMeters}m)`
+          );
+        }
+      });
+
+    if (analyzedCoordinateAlert) {
+      alerts.push(analyzedCoordinateAlert);
+    }
+
+    return alerts;
+  }, [dashboard.resources, analyzedCoordinateAlert]);
+
   const handleSelectIncident = (incidentId) => {
     setSelectedIncidentId(incidentId);
+    setFocusTarget(null);
     setValidationError('');
     const inc = dashboard.incidents.find((i) => i.id === incidentId);
     if (inc) {
@@ -187,6 +212,18 @@ export function Dashboard() {
 
     setValidationError('');
     const payload = check.normalized;
+
+    const coordBreach = checkGeofenceBreach(
+      { lat: payload.uav_navic_lat, lng: payload.uav_navic_lng },
+      CHENNAI_GEOFENCES
+    );
+    if (coordBreach.breached) {
+      setAnalyzedCoordinateAlert(
+        `NavIC Target (${payload.uav_navic_lat.toFixed(4)}N, ${payload.uav_navic_lng.toFixed(4)}E) inside ${coordBreach.zones[0].name}`
+      );
+    } else {
+      setAnalyzedCoordinateAlert(null);
+    }
 
     try {
       setAnalyzing(true);
@@ -307,6 +344,17 @@ export function Dashboard() {
     }
   };
 
+  const handleFocusUnit = (unit) => {
+    if (!unit) return;
+    setFocusTarget({
+      lat: unit.lat,
+      lng: unit.lng,
+      zoom: 13,
+      unitId: unit.id,
+      ts: Date.now(),
+    });
+  };
+
   const handleExport = async (format) => {
     const filename =
       format === 'geojson' ? 'navic-guard-chennai-detections.geojson' : 'navic-guard-chennai-detections.csv';
@@ -414,6 +462,20 @@ export function Dashboard() {
         </div>
       </header>
 
+      {activeBreaches.length > 0 && (
+        <div className="mx-auto mt-3 max-w-[1600px] px-4">
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-red-500/50 bg-red-950/60 px-3.5 py-2 text-xs text-red-100"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-300" aria-hidden="true" />
+            <span className="font-semibold text-red-200">Geofence Breach Alert:</span>
+            <span>{activeBreaches.join(' • ')}</span>
+          </div>
+        </div>
+      )}
+
       <main className="mx-auto grid max-w-[1600px] grid-cols-1 gap-4 p-4 lg:grid-cols-12">
         <div className="lg:col-span-4">
           <AnnotatedViewer
@@ -432,12 +494,14 @@ export function Dashboard() {
         </div>
 
         <div className="lg:col-span-5">
-          <ChennaiMap
+          <NavicMap
             incidents={dashboard.incidents}
             detections={dashboard.detections}
             resources={dashboard.resources}
             selectedIncidentId={selectedIncidentId}
             onSelectIncident={handleSelectIncident}
+            focusTarget={focusTarget}
+            geofences={CHENNAI_GEOFENCES}
           />
         </div>
 
@@ -451,6 +515,7 @@ export function Dashboard() {
             deployingId={deployingId}
             onResetUnits={handleResetUnits}
             resettingUnits={resettingUnits}
+            onFocusUnit={handleFocusUnit}
           />
         </div>
       </main>

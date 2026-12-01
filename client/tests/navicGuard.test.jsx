@@ -46,9 +46,47 @@ vi.mock('../src/supabaseClient', () => ({
   },
 }));
 
-vi.mock('../src/components/ChennaiMap', () => ({
-  default: () => <div data-testid="mock-chennai-map">Mock Chennai Map</div>,
-}));
+const mockFlyTo = vi.fn();
+const mockZoomIn = vi.fn();
+const mockZoomOut = vi.fn();
+const mockSetView = vi.fn();
+const mockOpenPopup = vi.fn();
+
+vi.mock('leaflet', () => {
+  const createLayer = () => ({
+    addTo: vi.fn().mockReturnThis(),
+    bindPopup: vi.fn().mockReturnThis(),
+    bindTooltip: vi.fn().mockReturnThis(),
+    on: vi.fn().mockReturnThis(),
+    openPopup: mockOpenPopup,
+  });
+
+  const mockLayerGroup = () => ({
+    addTo: vi.fn().mockReturnThis(),
+    clearLayers: vi.fn(),
+  });
+
+  const mockMap = () => ({
+    remove: vi.fn(),
+    flyTo: mockFlyTo,
+    zoomIn: mockZoomIn,
+    zoomOut: mockZoomOut,
+    setView: mockSetView,
+  });
+
+  return {
+    default: {
+      Icon: { Default: { mergeOptions: vi.fn() } },
+      map: vi.fn(mockMap),
+      tileLayer: vi.fn(createLayer),
+      layerGroup: vi.fn(mockLayerGroup),
+      circle: vi.fn(createLayer),
+      circleMarker: vi.fn(createLayer),
+      polyline: vi.fn(createLayer),
+      marker: vi.fn(createLayer),
+    },
+  };
+});
 
 import App from '../src/App';
 import Auth from '../src/components/Auth';
@@ -195,7 +233,7 @@ describe('Input Validation & Edge-Case Handling', () => {
   });
 });
 
-describe('Dashboard Component & Mocked Supabase Persistence', () => {
+describe('Dashboard Component, Leaflet Map & Geofence Alerts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -206,34 +244,36 @@ describe('Dashboard Component & Mocked Supabase Persistence', () => {
     });
   });
 
-  it('renders the NavIC-Guard Chennai Command Center without crashing and supports standalone analysis + unit deploy/reset', async () => {
+  it('renders NavicMap with accessible region, triggers Geofence Breach alerts, and supports Focus on Map + Deploy/Reset', async () => {
     render(<App />);
 
     expect(await screen.findByText(/NavIC-Guard Chennai \| ISRO DMS/i)).toBeInTheDocument();
-    expect(screen.getByTestId('mock-chennai-map')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /NavIC Chennai Tactical Map/i })).toBeInTheDocument();
     expect(screen.getByText('NDRF Battalion 4')).toBeInTheDocument();
 
-    // Run Agentic Analysis in standalone mode and verify mocked Supabase insert is called
-    const analyzeBtn = screen.getByRole('button', { name: /Run Agentic Analysis/i });
-    fireEvent.click(analyzeBtn);
+    // Run Agentic Analysis on Velachery coordinates -> triggers geofence alert
+    fireEvent.click(screen.getByRole('button', { name: /Run Agentic Analysis/i }));
 
     await waitFor(() => {
       expect(mockInsert).toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toHaveTextContent(/Geofence Breach Alert/i);
     });
 
-    // Deploy first unit and verify Supabase unit_deployments upsert + localStorage update
-    const deployButtons = screen.getAllByRole('button', { name: /Deploy /i });
-    fireEvent.click(deployButtons[0]);
+    // Deploy TN Fire & Rescue Adyar (located inside Adyar Estuary Surge Zone)
+    fireEvent.click(screen.getByRole('button', { name: /Deploy TN Fire & Rescue Adyar/i }));
 
     await waitFor(() => {
       expect(mockUpsert).toHaveBeenCalled();
       expect(localStorage.getItem('navic_unit_deployments_v1')).toContain('Deployed');
+      expect(screen.getByText(/Geofence Breach: Adyar Estuary Surge Zone/i)).toBeInTheDocument();
     });
 
-    // Reset Units and verify all units revert to Available
-    const resetBtn = screen.getByRole('button', { name: /Reset all emergency units/i });
-    fireEvent.click(resetBtn);
+    // Focus map on unit
+    fireEvent.click(screen.getByRole('button', { name: /Focus map on TN Fire & Rescue Adyar/i }));
+    expect(mockFlyTo).toHaveBeenCalled();
 
+    // Reset Units
+    fireEvent.click(screen.getByRole('button', { name: /Reset all emergency units/i }));
     await waitFor(() => {
       expect(localStorage.getItem('navic_unit_deployments_v1')).not.toContain('"Deployed"');
     });

@@ -36,7 +36,7 @@ During urban cyclones and flash floods in coastal cities such as Chennai (e.g., 
   2. `Damage_Agent` — Classifies inundation depth and structural damage severity across Chennai sectors.
   3. `Spatial_Agent` — Ranks nearest open Chennai hospitals (`INS Adyar Naval Hospital`, `MIOT International`, `Apollo Hospital Greams Rd`, `RGGGH Park Town`) and avoids flooded corridors (`Velachery Bypass`, `Anna Salai Subways`, `GST Tambaram`).
   4. `Planner_Agent` — Recommends priority dispatch using available Chennai emergency units (`NDRF Battalion 4 Arakkonam`, `TN Fire & Rescue Adyar`, `108 Critical Care Ambulance Tambaram`, `Indian Coast Guard Marina`).
-- **Tactical GIS Overlay & Exports (`ChennaiMap.jsx`):** Interactive Leaflet map with incident severity rings, NavIC error circles, blocked roads (red dashed), accessible rescue routes (emerald solid), and 1-click **Export GeoJSON** / **Export CSV**.
+- **Tactical GIS Overlay & Geofencing (`NavicMap.jsx`, `utils/geofence.js`):** Pure Leaflet dark-mode map with circular Chennai geofence zones, automated Haversine breach alerts, "Focus on Map" unit tracking, incident severity rings, NavIC error circles, blocked roads (red dashed), accessible rescue routes (emerald solid), and 1-click **Export GeoJSON** / **Export CSV**.
 - **Persistent Unit Dispatch:** **Deploy Unit** and **Reset Units** synchronize with Supabase `unit_deployments` and `localStorage` so unit statuses persist across page refreshes.
 
 ---
@@ -53,16 +53,20 @@ During urban cyclones and flash floods in coastal cities such as Chennai (e.g., 
 │   ├── package.json
 │   ├── vite.config.js              # Vite + Tailwind v4 + Vitest jsdom config
 │   ├── tests/
-│   │   └── navicGuard.test.jsx     # Automated unit & component test suite
+│   │   └── navicGuard.test.jsx     # Automated UI, Auth & Supabase mock test suite
 │   └── src/
-│       ├── App.jsx                 # Auth gate, Dashboard, Supabase/localStorage sync
+│       ├── App.jsx                 # Auth gate, Dashboard, Geofence breach alerts, Supabase sync
 │       ├── fallbackEngine.js       # Standalone NavIC engine, 4-agent generator, exports
 │       ├── validation.js           # Input sanitization & payload validation
 │       ├── supabaseClient.js       # Env-configured Supabase client
 │       ├── setupTests.js
+│       ├── tests/
+│       │   └── geofence.test.js    # Haversine distance & geofence breach unit tests
+│       ├── utils/
+│       │   └── geofence.js         # Chennai geofence zones & Haversine breach checker
 │       └── components/
 │           ├── AnnotatedViewer.jsx # Canvas perception & telemetry controls
-│           ├── ChennaiMap.jsx      # React-Leaflet Chennai GIS overlay
+│           ├── NavicMap.jsx        # Pure Leaflet Chennai GIS & geofencing map
 │           ├── AgentPanel.jsx      # 4-Agent reasoning cards & unit dispatch
 │           ├── Auth.jsx            # Supabase operator login/signup/reset
 │           └── ErrorBoundary.jsx   # React error boundary
