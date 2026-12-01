@@ -1,4 +1,4 @@
-import { AlertTriangle, Bot, CheckCircle2, Compass, Eye, Navigation, Send, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, Compass, Eye, Navigation, RotateCcw, Send, ShieldAlert } from 'lucide-react';
 
 const AGENT_META = {
   Vision_Agent: { label: 'Vision Agent', icon: Eye, badge: 'text-cyan-300 border-cyan-500/30 bg-cyan-500/10' },
@@ -16,6 +16,8 @@ export default function AgentPanel({
   resources,
   onDeployUnit,
   deployingId,
+  onResetUnits,
+  resettingUnits,
 }) {
   const selectedIncident = incidents.find((i) => i.id === selectedIncidentId);
   const filteredLogs = agentLogs.filter((l) => l.incident_id === selectedIncidentId);
@@ -70,20 +72,33 @@ export default function AgentPanel({
       </div>
 
       <div className="border-t border-slate-800 pt-2.5">
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-200">
             <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
             Chennai Emergency Units
           </div>
-          <span className="text-[11px] text-slate-400">
-            {resources.filter((r) => r.status === 'Available').length} Available
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-slate-400">
+              {resources.filter((r) => r.status === 'Available').length} Available
+            </span>
+            <button
+              type="button"
+              disabled={resettingUnits}
+              onClick={onResetUnits}
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] font-medium text-slate-300 transition hover:border-cyan-500/50 hover:text-cyan-300 disabled:opacity-50"
+              title="Reset all emergency units to Available"
+            >
+              <RotateCcw className={`h-2.5 w-2.5 ${resettingUnits ? 'animate-spin' : ''}`} />
+              Reset Units
+            </button>
+          </div>
         </div>
 
         <div className="space-y-2 max-h-[225px] overflow-y-auto pr-1">
           {resources.map((unit) => {
             const isDeployed = unit.status === 'Deployed';
             const assignedInc = incidents.find((i) => i.id === unit.assigned_incident_id);
+            const assignedLabel = assignedInc?.zone_name || unit.assigned_sector;
             return (
               <div
                 key={unit.id}
@@ -94,8 +109,8 @@ export default function AgentPanel({
                   <div className="truncate text-[11px] text-slate-400">
                     {unit.type} • {unit.base_location}
                   </div>
-                  {isDeployed && assignedInc && (
-                    <div className="text-[10px] text-emerald-400">Assigned: {assignedInc.zone_name}</div>
+                  {isDeployed && assignedLabel && (
+                    <div className="text-[10px] text-emerald-400">Assigned: {assignedLabel}</div>
                   )}
                 </div>
 

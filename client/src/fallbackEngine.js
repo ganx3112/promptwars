@@ -12,11 +12,16 @@ const FLOODED_CORRIDORS = [
   'GST Tambaram Stretch',
 ];
 
+export const STORAGE_KEYS = {
+  deployments: 'navic_unit_deployments_v1',
+  agentLogs: 'navic_agent_logs_v1',
+};
+
 export const INITIAL_FALLBACK_DATA = {
   incidents: [
     {
-      id: '11111111-1111-4111-8111-111111111101',
-      zone_name: 'Velachery',
+      id: '11111111-1111-1111-1111-111111111101',
+      zone_name: 'Velachery Bypass',
       disaster_type: 'Cyclone Flood & Waterlogging',
       severity: 'Critical',
       lat: 12.9756,
@@ -26,8 +31,8 @@ export const INITIAL_FALLBACK_DATA = {
       created_at: '2026-12-01T04:00:00.000Z',
     },
     {
-      id: '11111111-1111-4111-8111-111111111102',
-      zone_name: 'Adyar / INS Adyar',
+      id: '11111111-1111-1111-1111-111111111102',
+      zone_name: 'Adyar Estuary / INS Adyar',
       disaster_type: 'River Surge & Coastal Flooding',
       severity: 'High',
       lat: 13.0067,
@@ -37,8 +42,8 @@ export const INITIAL_FALLBACK_DATA = {
       created_at: '2026-12-01T03:55:00.000Z',
     },
     {
-      id: '11111111-1111-4111-8111-111111111103',
-      zone_name: 'T. Nagar',
+      id: '11111111-1111-1111-1111-111111111103',
+      zone_name: 'T. Nagar Usman Road',
       disaster_type: 'Urban Flash Flood & Roof Collapse',
       severity: 'High',
       lat: 13.0418,
@@ -48,8 +53,8 @@ export const INITIAL_FALLBACK_DATA = {
       created_at: '2026-12-01T03:50:00.000Z',
     },
     {
-      id: '11111111-1111-4111-8111-111111111104',
-      zone_name: 'Tambaram',
+      id: '11111111-1111-1111-1111-111111111104',
+      zone_name: 'Tambaram Mudichur',
       disaster_type: 'Submerged Arterial & Structural Washout',
       severity: 'Critical',
       lat: 12.9249,
@@ -59,7 +64,7 @@ export const INITIAL_FALLBACK_DATA = {
       created_at: '2026-12-01T03:45:00.000Z',
     },
     {
-      id: '11111111-1111-4111-8111-111111111105',
+      id: '11111111-1111-1111-1111-111111111105',
       zone_name: 'Ennore Coast',
       disaster_type: 'Cyclone Storm Surge & Jetty Damage',
       severity: 'Medium',
@@ -73,7 +78,7 @@ export const INITIAL_FALLBACK_DATA = {
   detections: [
     {
       id: 'det-seed-1',
-      incident_id: '11111111-1111-4111-8111-111111111101',
+      incident_id: '11111111-1111-1111-1111-111111111101',
       object_class: 'Person',
       bounding_box: { x: 180, y: 240, w: 46, h: 68 },
       navic_lat: 12.9762,
@@ -85,7 +90,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'det-seed-2',
-      incident_id: '11111111-1111-4111-8111-111111111101',
+      incident_id: '11111111-1111-1111-1111-111111111101',
       object_class: 'Vehicle',
       bounding_box: { x: 320, y: 310, w: 88, h: 52 },
       navic_lat: 12.9749,
@@ -97,7 +102,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'det-seed-3',
-      incident_id: '11111111-1111-4111-8111-111111111101',
+      incident_id: '11111111-1111-1111-1111-111111111101',
       object_class: 'Blocked_Road',
       bounding_box: { x: 60, y: 315, w: 280, h: 64 },
       navic_lat: 12.9781,
@@ -109,7 +114,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'det-seed-4',
-      incident_id: '11111111-1111-4111-8111-111111111102',
+      incident_id: '11111111-1111-1111-1111-111111111102',
       object_class: 'Damaged_Building',
       bounding_box: { x: 410, y: 150, w: 120, h: 95 },
       navic_lat: 13.0074,
@@ -121,7 +126,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'det-seed-5',
-      incident_id: '11111111-1111-4111-8111-111111111103',
+      incident_id: '11111111-1111-1111-1111-111111111103',
       object_class: 'Blocked_Road',
       bounding_box: { x: 130, y: 270, w: 240, h: 55 },
       navic_lat: 13.0424,
@@ -133,7 +138,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'det-seed-6',
-      incident_id: '11111111-1111-4111-8111-111111111104',
+      incident_id: '11111111-1111-1111-1111-111111111104',
       object_class: 'Person',
       bounding_box: { x: 260, y: 210, w: 44, h: 62 },
       navic_lat: 12.9255,
@@ -145,7 +150,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'det-seed-7',
-      incident_id: '11111111-1111-4111-8111-111111111104',
+      incident_id: '11111111-1111-1111-1111-111111111104',
       object_class: 'Damaged_Building',
       bounding_box: { x: 420, y: 180, w: 135, h: 105 },
       navic_lat: 12.9238,
@@ -157,7 +162,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'det-seed-8',
-      incident_id: '11111111-1111-4111-8111-111111111105',
+      incident_id: '11111111-1111-1111-1111-111111111105',
       object_class: 'Vehicle',
       bounding_box: { x: 210, y: 310, w: 84, h: 48 },
       navic_lat: 13.2151,
@@ -171,7 +176,7 @@ export const INITIAL_FALLBACK_DATA = {
   agent_logs: [
     {
       id: 'log-seed-1',
-      incident_id: '11111111-1111-4111-8111-111111111101',
+      incident_id: '11111111-1111-1111-1111-111111111101',
       agent_name: 'Vision_Agent',
       reasoning:
         'Jetson Orin Nano Edge detected stranded rooftop civilians, submerged emergency vehicles, and waterlogging across Velachery Bypass junction.',
@@ -180,7 +185,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'log-seed-2',
-      incident_id: '11111111-1111-4111-8111-111111111101',
+      incident_id: '11111111-1111-1111-1111-111111111101',
       agent_name: 'Damage_Agent',
       reasoning:
         'Pre/Post SAR backscatter drop (-4.8 dB) confirms 1.4m standing floodwater along Velachery Bypass and ground-floor structural compromise.',
@@ -189,7 +194,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'log-seed-3',
-      incident_id: '11111111-1111-4111-8111-111111111101',
+      incident_id: '11111111-1111-1111-1111-111111111101',
       agent_name: 'Spatial_Agent',
       reasoning:
         'Velachery Bypass blocked; OMR corridor via Taramani to INS Adyar Naval Hospital & MIOT International remains passable (+4.2 km detour).',
@@ -198,7 +203,7 @@ export const INITIAL_FALLBACK_DATA = {
     },
     {
       id: 'log-seed-4',
-      incident_id: '11111111-1111-4111-8111-111111111101',
+      incident_id: '11111111-1111-1111-1111-111111111101',
       agent_name: 'Planner_Agent',
       reasoning:
         'Rank #1 Priority due to 18,500 exposed residents and stranded civilians; TN Fire & Rescue Adyar and Indian Coast Guard Marina are within rapid response range.',
@@ -250,6 +255,58 @@ export const INITIAL_FALLBACK_DATA = {
   ],
 };
 
+export function readStoredDeployments() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.deployments);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeStoredDeployments(rows) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.deployments, JSON.stringify(rows || []));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readStoredAgentLogs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.agentLogs);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeStoredAgentLogs(logs) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.agentLogs, JSON.stringify((logs || []).slice(0, 60)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function applyUnitDeployments(resources, deploymentRows, incidents) {
+  const byId = new Map((deploymentRows || []).map((row) => [String(row.unit_id), row]));
+  return (resources || []).map((unit) => {
+    const record = byId.get(String(unit.id));
+    if (!record) return unit;
+    const isDeployed = record.status === 'Deployed';
+    const matchedIncident = isDeployed && record.sector
+      ? (incidents || []).find((inc) => inc.zone_name === record.sector)
+      : null;
+    return {
+      ...unit,
+      status: record.status || unit.status,
+      assigned_incident_id: isDeployed ? (matchedIncident?.id || unit.assigned_incident_id || null) : null,
+      assigned_sector: isDeployed ? (record.sector || matchedIncident?.zone_name || null) : null,
+    };
+  });
+}
+
 function haversineKm(lat1, lng1, lat2, lng2) {
   const R = 6371;
   const toRad = (d) => (d * Math.PI) / 180;
@@ -289,8 +346,7 @@ export async function fetchApiJson(url, options) {
     throw new Error('Fallback to standalone mode');
   }
 
-  const data = JSON.parse(text);
-  return data;
+  return JSON.parse(text);
 }
 
 function computeNavicProjection({
@@ -352,7 +408,7 @@ export function runStandaloneAnalysis(currentDashboard, payload) {
   } = payload;
 
   const incident = currentDashboard.incidents.find((i) => i.id === incident_id);
-  if (!incident) return currentDashboard;
+  if (!incident) return { dashboard: currentDashboard, newLogs: [] };
 
   const baseLat = Number(uav_navic_lat) || incident.lat;
   const baseLng = Number(uav_navic_lng) || incident.lng;
@@ -473,6 +529,7 @@ export function runStandaloneAnalysis(currentDashboard, payload) {
       agent_logs: mergedLogs,
       mpe_summary: buildMpeSummary(mergedDetections),
     },
+    newLogs,
     telemetry: {
       device: 'Jetson Orin Nano Edge',
       fps: 28.4,
@@ -484,10 +541,18 @@ export function runStandaloneAnalysis(currentDashboard, payload) {
 }
 
 export function runStandaloneDispatch(currentDashboard, resourceId, incidentId) {
+  const targetIncident = currentDashboard.incidents.find((inc) => inc.id === incidentId);
   return {
     ...currentDashboard,
     resources: currentDashboard.resources.map((r) =>
-      r.id === resourceId ? { ...r, status: 'Deployed', assigned_incident_id: incidentId } : r
+      r.id === resourceId
+        ? {
+            ...r,
+            status: 'Deployed',
+            assigned_incident_id: incidentId,
+            assigned_sector: targetIncident?.zone_name || 'Chennai',
+          }
+        : r
     ),
     incidents: currentDashboard.incidents.map((inc) =>
       inc.id === incidentId ? { ...inc, status: 'Responding' } : inc

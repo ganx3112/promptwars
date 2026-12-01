@@ -7,11 +7,16 @@ import { supabase } from './supabaseClient';
 import Auth from './components/Auth';
 import {
   INITIAL_FALLBACK_DATA,
+  applyUnitDeployments,
   buildCsvBlob,
   buildGeoJsonBlob,
   fetchApiJson,
+  readStoredAgentLogs,
+  readStoredDeployments,
   runStandaloneAnalysis,
   runStandaloneDispatch,
+  writeStoredAgentLogs,
+  writeStoredDeployments,
 } from './fallbackEngine';
 
 export default function App() {
@@ -44,20 +49,61 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
   const [deployingId, setDeployingId] = useState(null);
+  const [resettingUnits, setResettingUnits] = useState(false);
   const [edgeStats, setEdgeStats] = useState({ device: 'Jetson Orin Nano Edge', fps: 28.4, inference_ms: 35 });
+
+  const loadPersistedState = useCallback(async () => {
+    const storedDeployments = readStoredDeployments();
+    const storedLogs = readStoredAgentLogs();
+
+    const [depRes, logsRes] = await Promise.all([
+      supabase.from('unit_deployments').select('*'),
+      supabase.from('agent_logs').select('*').order('created_at', { ascending: false }).limit(50),
+    ]);
+
+    let deploymentRows = storedDeployments;
+    if (!depRes.error && Array.isArray(depRes.data) && depRes.data.length > 0) {
+      deploymentRows = depRes.data;
+      writeStoredDeployments(deploymentRows);
+    }
+
+    let agentLogs = storedLogs;
+    if (!logsRes.error && Array.isArray(logsRes.data) && logsRes.data.length > 0) {
+      agentLogs = logsRes.data;
+      writeStoredAgentLogs(agentLogs);
+    }
+
+    return { deploymentRows, agentLogs };
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await fetchApiJson('/api/dashboard');
-      const resolvedData = {
-        ...data,
-        incidents: data.incidents?.length ? data.incidents : INITIAL_FALLBACK_DATA.incidents,
-        resources: data.resources?.length ? data.resources : INITIAL_FALLBACK_DATA.resources,
-      };
-      setDashboard(resolvedData);
-      if (!selectedIncidentId && resolvedData.incidents.length) {
-        const first = resolvedData.incidents[0];
+      const [{ deploymentRows, agentLogs }, apiData] = await Promise.all([
+        loadPersistedState(),
+        fetchApiJson('/api/dashboard').catch(() => null),
+      ]);
+
+      const baseIncidents = apiData?.incidents?.length ? apiData.incidents : INITIAL_FALLBACK_DATA.incidents;
+      const baseDetections = apiData?.detections?.length ? apiData.detections : INITIAL_FALLBACK_DATA.detections;
+      const baseResources = INITIAL_FALLBACK_DATA.resources;
+      const mergedResources = applyUnitDeployments(baseResources, deploymentRows, baseIncidents);
+      const resolvedLogs = agentLogs.length
+        ? agentLogs
+        : apiData?.agent_logs?.length
+          ? apiData.agent_logs
+          : INITIAL_FALLBACK_DATA.agent_logs;
+
+      setDashboard({
+        incidents: baseIncidents,
+        detections: baseDetections,
+        agent_logs: resolvedLogs,
+        resources: mergedResources,
+        mpe_summary: apiData?.mpe_summary || INITIAL_FALLBACK_DATA.mpe_summary,
+      });
+
+      if (!selectedIncidentId && baseIncidents.length) {
+        const first = baseIncidents[0];
         setSelectedIncidentId(first.id);
         setTelemetryParams((prev) => ({
           ...prev,
@@ -65,12 +111,10 @@ function Dashboard() {
           uav_navic_lng: first.lng,
         }));
       }
-    } catch {
-      setDashboard((prev) => (prev.incidents?.length ? prev : INITIAL_FALLBACK_DATA));
     } finally {
       setLoading(false);
     }
-  }, [selectedIncidentId]);
+  }, [loadPersistedState, selectedIncidentId]);
 
   useEffect(() => {
     loadDashboard();
@@ -99,6 +143,7 @@ function Dashboard() {
       source_type: sourceType,
       ...telemetryParams,
     };
+
     try {
       setAnalyzing(true);
       const data = await fetchApiJson('/api/analyze', {
@@ -112,6 +157,28 @@ function Dashboard() {
       const result = runStandaloneAnalysis(dashboard, payload);
       setDashboard(result.dashboard);
       if (result.telemetry) setEdgeStats(result.telemetry);
+
+      writeStoredAgentLogs(result.dashboard.agent_logs);
+
+      const supabaseLogsPayload = result.newLogs.map((l) => ({
+        incident_id: l.incident_id,
+        agent_name: l.agent_name,
+        reasoning: l.reasoning,
+        recommendation: l.recommendation,
+      }));
+      const { data: insertedLogs } = await supabase
+        .from('agent_logs')
+        .insert(supabaseLogsPayload)
+        .select();
+
+      if (Array.isArray(insertedLogs) && insertedLogs.length > 0) {
+        const localIds = new Set(result.newLogs.map((l) => l.id));
+        setDashboard((prev) => {
+          const nextLogs = [...insertedLogs, ...prev.agent_logs.filter((x) => !localIds.has(x.id))];
+          writeStoredAgentLogs(nextLogs);
+          return { ...prev, agent_logs: nextLogs };
+        });
+      }
     } finally {
       setAnalyzing(false);
     }
@@ -119,18 +186,68 @@ function Dashboard() {
 
   const handleDeployUnit = async (resourceId) => {
     if (!selectedIncidentId) return;
+    const unit = dashboard.resources.find((r) => r.id === resourceId);
+    const incident = dashboard.incidents.find((i) => i.id === selectedIncidentId);
+    if (!unit) return;
+
+    const sector = incident?.zone_name || 'Chennai';
+    const deployedAt = new Date().toISOString();
+
     try {
       setDeployingId(resourceId);
-      await fetchApiJson('/api/dispatch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resource_id: resourceId, incident_id: selectedIncidentId }),
-      });
-      await loadDashboard();
-    } catch {
+
+      // Update UI & localStorage immediately
       setDashboard((prev) => runStandaloneDispatch(prev, resourceId, selectedIncidentId));
+
+      const existingStored = readStoredDeployments().filter((d) => String(d.unit_id) !== String(unit.id));
+      const deploymentRow = {
+        unit_id: String(unit.id),
+        unit_name: unit.unit_name,
+        sector,
+        status: 'Deployed',
+        deployed_at: deployedAt,
+      };
+      writeStoredDeployments([...existingStored, deploymentRow]);
+
+      // Persist to Supabase unit_deployments + optional backend API
+      await Promise.allSettled([
+        supabase.from('unit_deployments').upsert(deploymentRow, { onConflict: 'unit_id' }),
+        fetchApiJson('/api/dispatch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ resource_id: resourceId, incident_id: selectedIncidentId }),
+        }),
+      ]);
     } finally {
       setDeployingId(null);
+    }
+  };
+
+  const handleResetUnits = async () => {
+    try {
+      setResettingUnits(true);
+      const resetRows = dashboard.resources.map((unit) => ({
+        unit_id: String(unit.id),
+        unit_name: unit.unit_name,
+        sector: 'Standby',
+        status: 'Available',
+        deployed_at: null,
+      }));
+
+      writeStoredDeployments(resetRows);
+      setDashboard((prev) => ({
+        ...prev,
+        resources: prev.resources.map((unit) => ({
+          ...unit,
+          status: 'Available',
+          assigned_incident_id: null,
+          assigned_sector: null,
+        })),
+      }));
+
+      await supabase.from('unit_deployments').upsert(resetRows, { onConflict: 'unit_id' });
+    } finally {
+      setResettingUnits(false);
     }
   };
 
@@ -266,6 +383,8 @@ function Dashboard() {
             resources={dashboard.resources}
             onDeployUnit={handleDeployUnit}
             deployingId={deployingId}
+            onResetUnits={handleResetUnits}
+            resettingUnits={resettingUnits}
           />
         </div>
       </main>
