@@ -5,6 +5,14 @@ import ChennaiMap from './components/ChennaiMap';
 import AgentPanel from './components/AgentPanel';
 import { supabase } from './supabaseClient';
 import Auth from './components/Auth';
+import {
+  INITIAL_FALLBACK_DATA,
+  buildCsvBlob,
+  buildGeoJsonBlob,
+  fetchApiJson,
+  runStandaloneAnalysis,
+  runStandaloneDispatch,
+} from './fallbackEngine';
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -22,18 +30,12 @@ export default function App() {
 }
 
 function Dashboard() {
-  const [dashboard, setDashboard] = useState({
-    incidents: [],
-    detections: [],
-    agent_logs: [],
-    resources: [],
-    mpe_summary: { avg_error_m: 0, target_m: 10, pass: true, count: 0 },
-  });
-  const [selectedIncidentId, setSelectedIncidentId] = useState('');
+  const [dashboard, setDashboard] = useState(INITIAL_FALLBACK_DATA);
+  const [selectedIncidentId, setSelectedIncidentId] = useState(INITIAL_FALLBACK_DATA.incidents[0].id);
   const [sourceType, setSourceType] = useState('UAV_Edge');
   const [telemetryParams, setTelemetryParams] = useState({
-    uav_navic_lat: 12.9756,
-    uav_navic_lng: 80.2206,
+    uav_navic_lat: INITIAL_FALLBACK_DATA.incidents[0].lat,
+    uav_navic_lng: INITIAL_FALLBACK_DATA.incidents[0].lng,
     altitude_m: 120,
     pitch_deg: -65,
     yaw_deg: 35,
@@ -42,18 +44,20 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
   const [deployingId, setDeployingId] = useState(null);
-  const [error, setError] = useState('');
   const [edgeStats, setEdgeStats] = useState({ device: 'Jetson Orin Nano Edge', fps: 28.4, inference_ms: 35 });
 
   const loadDashboard = useCallback(async () => {
     try {
-      setError('');
-      const res = await fetch('/api/dashboard');
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load dashboard');
-      setDashboard(data);
-      if (!selectedIncidentId && data.incidents?.length) {
-        const first = data.incidents[0];
+      setLoading(true);
+      const data = await fetchApiJson('/api/dashboard');
+      const resolvedData = {
+        ...data,
+        incidents: data.incidents?.length ? data.incidents : INITIAL_FALLBACK_DATA.incidents,
+        resources: data.resources?.length ? data.resources : INITIAL_FALLBACK_DATA.resources,
+      };
+      setDashboard(resolvedData);
+      if (!selectedIncidentId && resolvedData.incidents.length) {
+        const first = resolvedData.incidents[0];
         setSelectedIncidentId(first.id);
         setTelemetryParams((prev) => ({
           ...prev,
@@ -61,8 +65,8 @@ function Dashboard() {
           uav_navic_lng: first.lng,
         }));
       }
-    } catch (err) {
-      setError(err.message);
+    } catch {
+      setDashboard((prev) => (prev.incidents?.length ? prev : INITIAL_FALLBACK_DATA));
     } finally {
       setLoading(false);
     }
@@ -90,24 +94,24 @@ function Dashboard() {
 
   const handleRunAnalysis = async () => {
     if (!selectedIncidentId) return;
+    const payload = {
+      incident_id: selectedIncidentId,
+      source_type: sourceType,
+      ...telemetryParams,
+    };
     try {
       setAnalyzing(true);
-      setError('');
-      const res = await fetch('/api/analyze', {
+      const data = await fetchApiJson('/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          incident_id: selectedIncidentId,
-          source_type: sourceType,
-          ...telemetryParams,
-        }),
+        body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Analysis failed');
       if (data.telemetry) setEdgeStats(data.telemetry);
       await loadDashboard();
-    } catch (err) {
-      setError(err.message);
+    } catch {
+      const result = runStandaloneAnalysis(dashboard, payload);
+      setDashboard(result.dashboard);
+      if (result.telemetry) setEdgeStats(result.telemetry);
     } finally {
       setAnalyzing(false);
     }
@@ -117,20 +121,45 @@ function Dashboard() {
     if (!selectedIncidentId) return;
     try {
       setDeployingId(resourceId);
-      setError('');
-      const res = await fetch('/api/dispatch', {
+      await fetchApiJson('/api/dispatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ resource_id: resourceId, incident_id: selectedIncidentId }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Dispatch failed');
       await loadDashboard();
-    } catch (err) {
-      setError(err.message);
+    } catch {
+      setDashboard((prev) => runStandaloneDispatch(prev, resourceId, selectedIncidentId));
     } finally {
       setDeployingId(null);
     }
+  };
+
+  const handleExport = async (format) => {
+    const filename =
+      format === 'geojson' ? 'navic-guard-chennai-detections.geojson' : 'navic-guard-chennai-detections.csv';
+    const url = format === 'geojson' ? '/api/export/geojson' : '/api/export/csv';
+
+    let blob;
+    try {
+      const res = await fetch(url);
+      const text = await res.text();
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || contentType.includes('text/html') || text.trimStart().startsWith('<')) {
+        throw new Error('Standalone export fallback');
+      }
+      blob = new Blob([text], { type: format === 'geojson' ? 'application/geo+json' : 'text/csv;charset=utf-8' });
+    } catch {
+      blob = format === 'geojson' ? buildGeoJsonBlob(dashboard.detections) : buildCsvBlob(dashboard.detections);
+    }
+
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(downloadUrl);
   };
 
   const { mpe_summary } = dashboard;
@@ -170,18 +199,20 @@ function Dashboard() {
               {edgeStats.device}: {edgeStats.fps} FPS ({edgeStats.inference_ms}ms)
             </span>
 
-            <a
-              href="/api/export/geojson"
+            <button
+              type="button"
+              onClick={() => handleExport('geojson')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
             >
               <Download className="h-3.5 w-3.5" /> Export GeoJSON
-            </a>
-            <a
-              href="/api/export/csv"
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExport('csv')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300"
             >
               <Download className="h-3.5 w-3.5" /> Export CSV
-            </a>
+            </button>
             <button
               type="button"
               onClick={() => supabase.auth.signOut()}
@@ -200,14 +231,6 @@ function Dashboard() {
           </div>
         </div>
       </header>
-
-      {error && (
-        <div className="mx-auto mt-3 max-w-[1600px] px-4">
-          <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-            API Notice: {error}
-          </div>
-        </div>
-      )}
 
       <main className="mx-auto grid max-w-[1600px] grid-cols-1 gap-4 p-4 lg:grid-cols-12">
         <div className="lg:col-span-4">
