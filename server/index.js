@@ -15,10 +15,12 @@ app.use((_req, res, next) => {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_SOURCES = new Set(['UAV_Edge', 'Satellite_SAR', 'Hyperspectral']);
+const ALLOWED_UNIT_STATUSES = new Set(['Available', 'Deployed']);
 
 const PORT = process.env.PORT || 5000;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
+const TELEMETRY_API_KEY = process.env.TELEMETRY_API_KEY || 'navic-dev-telemetry-key-2026';
 
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   console.error('Missing SUPABASE_URL or SUPABASE_ANON_KEY in environment.');
@@ -306,6 +308,69 @@ app.post('/api/dispatch', async (req, res) => {
     if (incUpdate.error) return res.status(500).json({ error: incUpdate.error.message });
 
     res.json({ resource: resUpdate.data, incident: incUpdate.data });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/telemetry', async (req, res) => {
+  try {
+    const providedKey = req.get('x-telemetry-key');
+    if (!providedKey || providedKey.trim() !== TELEMETRY_API_KEY) {
+      return res.status(401).json({ error: 'Unauthorized: invalid or missing x-telemetry-key header' });
+    }
+
+    const { unit_id, unit_name, sector = 'Chennai', lat, lng, status = 'Deployed' } = req.body || {};
+
+    const cleanUnitName = typeof unit_name === 'string' ? unit_name.replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 120) : '';
+    const cleanSector = typeof sector === 'string' ? sector.replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 120) : 'Chennai';
+    const numLat = Number(lat);
+    const numLng = Number(lng);
+
+    if (!cleanUnitName) {
+      return res.status(400).json({ error: 'unit_name is required' });
+    }
+    if (!ALLOWED_UNIT_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'status must be Available or Deployed' });
+    }
+    // Validate coordinates fall within the greater Chennai operational theatre
+    if (!Number.isFinite(numLat) || numLat < 12.6 || numLat > 13.5 || !Number.isFinite(numLng) || numLng < 79.5 || numLng > 80.5) {
+      return res.status(400).json({ error: 'Coordinates out of Chennai operational bounds (lat 12.6-13.5, lng 79.5-80.5)' });
+    }
+
+    const derivedId =
+      typeof unit_id === 'string' && unit_id.trim()
+        ? unit_id.trim().slice(0, 64)
+        : cleanUnitName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'navic-beacon-unit';
+
+    const deploymentRow = {
+      unit_id: derivedId,
+      unit_name: cleanUnitName,
+      sector: cleanSector || 'Chennai',
+      status,
+      deployed_at: status === 'Deployed' ? new Date().toISOString() : null,
+    };
+
+    const { data, error } = await supabase
+      .from('unit_deployments')
+      .upsert(deploymentRow, { onConflict: 'unit_id' })
+      .select()
+      .single();
+
+    if (error) return res.status(500).json({ error: error.message });
+
+    res.json({
+      ok: true,
+      deployment: data,
+      telemetry: {
+        unit_id: derivedId,
+        unit_name: cleanUnitName,
+        sector: deploymentRow.sector,
+        lat: Number(numLat.toFixed(6)),
+        lng: Number(numLng.toFixed(6)),
+        status,
+      },
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
