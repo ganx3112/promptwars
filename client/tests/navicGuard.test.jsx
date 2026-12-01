@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import {
   INITIAL_FALLBACK_DATA,
   applyUnitDeployments,
@@ -7,6 +7,7 @@ import {
   buildGeoJsonBlob,
   buildMpeSummary,
   computeNavicProjection,
+  reconcileRealtimeDeploymentEvent,
   runStandaloneAnalysis,
   runStandaloneDispatch,
 } from '../src/fallbackEngine';
@@ -28,6 +29,22 @@ const mockSelect = vi.fn(() => ({
   then: (resolve) => resolve({ data: [], error: null }),
 }));
 
+let realtimeCallback = null;
+let subscribeStatusCallback = null;
+const mockChannelObj = {
+  on: vi.fn((_event, _filter, cb) => {
+    realtimeCallback = cb;
+    return mockChannelObj;
+  }),
+  subscribe: vi.fn((cb) => {
+    subscribeStatusCallback = cb;
+    if (cb) cb('SUBSCRIBED');
+    return mockChannelObj;
+  }),
+};
+const mockChannel = vi.fn(() => mockChannelObj);
+const mockRemoveChannel = vi.fn();
+
 vi.mock('../src/supabaseClient', () => ({
   supabase: {
     auth: {
@@ -43,6 +60,8 @@ vi.mock('../src/supabaseClient', () => ({
       upsert: mockUpsert,
       insert: mockInsert,
     })),
+    channel: (...args) => mockChannel(...args),
+    removeChannel: (...args) => mockRemoveChannel(...args),
   },
 }));
 
@@ -303,5 +322,74 @@ describe('Dashboard Component, Leaflet Map & Geofence Alerts', () => {
         password: 'securepass123',
       });
     });
+  });
+
+  it('syncs remote unit_deployments INSERT/DELETE via Supabase Realtime, deduplicates, checks geofence, and cleans up channel', async () => {
+    const { unmount } = render(<App />);
+
+    expect(await screen.findByText('Realtime Sync: Active')).toBeInTheDocument();
+    expect(mockChannel).toHaveBeenCalledWith('navic-unit-deployments-live');
+    expect(mockChannelObj.on).toHaveBeenCalledWith(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'unit_deployments' },
+      expect.any(Function)
+    );
+
+    // Remote INSERT inside Velachery Flood Alert Zone
+    act(() => {
+      realtimeCallback({
+        eventType: 'INSERT',
+        new: {
+          unit_id: 'remote-ndrf-9',
+          unit_name: 'Remote NDRF Hovercraft-9',
+          sector: 'Velachery Bypass',
+          status: 'Deployed',
+          deployed_at: '2026-12-01T11:30:00.000Z',
+        },
+      });
+    });
+
+    expect(await screen.findByText('Remote NDRF Hovercraft-9')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Remote NDRF Hovercraft-9/i);
+
+    // Duplicate INSERT with same unit_id must not create duplicate entries
+    act(() => {
+      realtimeCallback({
+        eventType: 'INSERT',
+        new: {
+          unit_id: 'remote-ndrf-9',
+          unit_name: 'Remote NDRF Hovercraft-9',
+          sector: 'Velachery Bypass',
+          status: 'Deployed',
+        },
+      });
+    });
+    expect(screen.getAllByText('Remote NDRF Hovercraft-9')).toHaveLength(1);
+
+    // Status switches to Offline Fallback on CHANNEL_ERROR
+    act(() => {
+      subscribeStatusCallback('CHANNEL_ERROR');
+    });
+    expect(screen.getByText('Offline Fallback')).toBeInTheDocument();
+
+    // Remote DELETE removes unit in real time
+    act(() => {
+      realtimeCallback({
+        eventType: 'DELETE',
+        old: { unit_id: 'remote-ndrf-9' },
+      });
+    });
+    expect(screen.queryByText('Remote NDRF Hovercraft-9')).not.toBeInTheDocument();
+
+    // Pure reducer sanity check
+    const afterDelete = reconcileRealtimeDeploymentEvent(INITIAL_FALLBACK_DATA, {
+      eventType: 'DELETE',
+      old: { unit_id: 'res-ndrf-4' },
+    });
+    expect(afterDelete.resources.find((r) => r.id === 'res-ndrf-4')).toBeUndefined();
+
+    // Channel cleanup on unmount
+    unmount();
+    expect(mockRemoveChannel).toHaveBeenCalledWith(mockChannelObj);
   });
 });

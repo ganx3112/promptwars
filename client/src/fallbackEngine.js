@@ -291,8 +291,12 @@ export function writeStoredAgentLogs(logs) {
 
 export function applyUnitDeployments(resources, deploymentRows, incidents) {
   const byId = new Map((deploymentRows || []).map((row) => [String(row.unit_id), row]));
-  return (resources || []).map((unit) => {
-    const record = byId.get(String(unit.id));
+  const seenIds = new Set();
+
+  const merged = (resources || []).map((unit) => {
+    const uid = String(unit.id);
+    seenIds.add(uid);
+    const record = byId.get(uid);
     if (!record) return unit;
     const isDeployed = record.status === 'Deployed';
     const matchedIncident = isDeployed && record.sector
@@ -305,6 +309,116 @@ export function applyUnitDeployments(resources, deploymentRows, incidents) {
       assigned_sector: isDeployed ? (record.sector || matchedIncident?.zone_name || null) : null,
     };
   });
+
+  (deploymentRows || []).forEach((row) => {
+    const uid = String(row?.unit_id ?? '');
+    if (!uid || seenIds.has(uid) || row.status !== 'Deployed') return;
+    seenIds.add(uid);
+    const matchedIncident = row.sector
+      ? (incidents || []).find((inc) => inc.zone_name === row.sector)
+      : null;
+    merged.push({
+      id: uid,
+      unit_name: row.unit_name || 'Remote Emergency Unit',
+      type: row.type || 'Navy_Rescue_Team',
+      base_location: row.sector || 'Chennai',
+      lat: Number.isFinite(Number(row.lat)) ? Number(row.lat) : (matchedIncident?.lat ?? 13.0827),
+      lng: Number.isFinite(Number(row.lng)) ? Number(row.lng) : (matchedIncident?.lng ?? 80.2707),
+      status: 'Deployed',
+      assigned_incident_id: matchedIncident?.id || null,
+      assigned_sector: row.sector || matchedIncident?.zone_name || null,
+    });
+  });
+
+  return merged;
+}
+
+/**
+ * Applies a Supabase Realtime postgres_changes payload for `unit_deployments`
+ * onto dashboard state, deduplicating by unit ID on INSERT/UPDATE and removing on DELETE.
+ * @param {object} currentDashboard
+ * @param {{ eventType: string, new?: object, old?: object }} payload
+ * @returns {object}
+ */
+export function reconcileRealtimeDeploymentEvent(currentDashboard, payload) {
+  const eventType = payload?.eventType;
+  const incidents = currentDashboard?.incidents || [];
+  const resources = currentDashboard?.resources || [];
+
+  if (eventType === 'DELETE') {
+    const deletedId = String(payload?.old?.unit_id ?? payload?.old?.id ?? '');
+    if (!deletedId) return currentDashboard;
+
+    const nextResources = resources.filter((u) => String(u.id) !== deletedId);
+    const nextStored = readStoredDeployments().filter((d) => String(d.unit_id) !== deletedId);
+    writeStoredDeployments(nextStored);
+
+    return {
+      ...currentDashboard,
+      resources: nextResources,
+    };
+  }
+
+  if (eventType === 'INSERT' || eventType === 'UPDATE') {
+    const row = payload?.new;
+    const unitId = String(row?.unit_id ?? row?.id ?? '');
+    if (!row || !unitId) return currentDashboard;
+
+    const isDeployed = row.status === 'Deployed';
+    const matchedIncident = row.sector
+      ? incidents.find((inc) => inc.zone_name === row.sector)
+      : null;
+
+    const existingIndex = resources.findIndex((u) => String(u.id) === unitId);
+    let nextResources;
+
+    if (existingIndex >= 0) {
+      nextResources = resources.map((unit, idx) => {
+        if (idx !== existingIndex) return unit;
+        return {
+          ...unit,
+          unit_name: row.unit_name || unit.unit_name,
+          lat: Number.isFinite(Number(row.lat)) ? Number(row.lat) : unit.lat,
+          lng: Number.isFinite(Number(row.lng)) ? Number(row.lng) : unit.lng,
+          status: row.status || unit.status,
+          assigned_incident_id: isDeployed ? (matchedIncident?.id || unit.assigned_incident_id || null) : null,
+          assigned_sector: isDeployed ? (row.sector || matchedIncident?.zone_name || unit.assigned_sector || null) : null,
+        };
+      });
+    } else {
+      const newUnit = {
+        id: unitId,
+        unit_name: row.unit_name || 'Remote Emergency Unit',
+        type: row.type || 'Navy_Rescue_Team',
+        base_location: row.sector || 'Chennai',
+        lat: Number.isFinite(Number(row.lat)) ? Number(row.lat) : (matchedIncident?.lat ?? 13.0827),
+        lng: Number.isFinite(Number(row.lng)) ? Number(row.lng) : (matchedIncident?.lng ?? 80.2707),
+        status: row.status || 'Deployed',
+        assigned_incident_id: isDeployed ? (matchedIncident?.id || null) : null,
+        assigned_sector: isDeployed ? (row.sector || matchedIncident?.zone_name || null) : null,
+      };
+      nextResources = [...resources, newUnit];
+    }
+
+    const storedWithoutUnit = readStoredDeployments().filter((d) => String(d.unit_id) !== unitId);
+    writeStoredDeployments([
+      ...storedWithoutUnit,
+      {
+        unit_id: unitId,
+        unit_name: row.unit_name || 'Remote Emergency Unit',
+        sector: row.sector || 'Chennai',
+        status: row.status || 'Deployed',
+        deployed_at: row.deployed_at || null,
+      },
+    ]);
+
+    return {
+      ...currentDashboard,
+      resources: nextResources,
+    };
+  }
+
+  return currentDashboard;
 }
 
 function haversineKm(lat1, lng1, lat2, lng2) {

@@ -14,6 +14,7 @@ import {
   fetchApiJson,
   readStoredAgentLogs,
   readStoredDeployments,
+  reconcileRealtimeDeploymentEvent,
   runStandaloneAnalysis,
   runStandaloneDispatch,
   writeStoredAgentLogs,
@@ -83,6 +84,7 @@ export function Dashboard() {
   const [validationError, setValidationError] = useState('');
   const [focusTarget, setFocusTarget] = useState(null);
   const [analyzedCoordinateAlert, setAnalyzedCoordinateAlert] = useState(null);
+  const [realtimeStatus, setRealtimeStatus] = useState('Offline Fallback');
   const [edgeStats, setEdgeStats] = useState({ device: 'Jetson Orin Nano Edge', fps: 28.4, inference_ms: 35 });
 
   const loadPersistedState = useCallback(async () => {
@@ -158,6 +160,42 @@ export function Dashboard() {
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  useEffect(() => {
+    if (typeof supabase.channel !== 'function') {
+      setRealtimeStatus('Offline Fallback');
+      return undefined;
+    }
+
+    let channel;
+    try {
+      channel = supabase
+        .channel('navic-unit-deployments-live')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'unit_deployments' },
+          (payload) => {
+            setDashboard((prev) => reconcileRealtimeDeploymentEvent(prev, payload));
+          }
+        )
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED') {
+            setRealtimeStatus('Realtime Sync: Active');
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            setRealtimeStatus('Offline Fallback');
+          }
+        });
+    } catch (err) {
+      console.error('Supabase Realtime subscription fell back to offline mode:', err);
+      setRealtimeStatus('Offline Fallback');
+    }
+
+    return () => {
+      if (channel && typeof supabase.removeChannel === 'function') {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, []);
 
   const activeBreaches = useMemo(() => {
     const alerts = [];
@@ -427,6 +465,23 @@ export function Dashboard() {
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-200">
               <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
               {edgeStats.device}: {edgeStats.fps} FPS ({edgeStats.inference_ms}ms)
+            </span>
+
+            <span
+              aria-live="polite"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                realtimeStatus === 'Realtime Sync: Active'
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full ${
+                  realtimeStatus === 'Realtime Sync: Active' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                }`}
+              />
+              {realtimeStatus}
             </span>
 
             <button
