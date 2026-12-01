@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+.leaflet-container {
+  background: #020617;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: #0f172a;
+  color: #f1f5f9;
+  border: 1px solid #334155;
+}
