@@ -115,7 +115,7 @@ export default function ChennaiMap({ incidents, detections, resources, selectedI
         <MapContainer center={[13.0827, 80.2707]} zoom={12} className="h-full w-full">
           <TileLayer
             attribution="&copy; OpenStreetMap &copy; CARTO"
-            url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
           <MapFocusHandler selectedIncident={selectedIncident} />
 
