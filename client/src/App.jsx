@@ -3,8 +3,25 @@ import { Activity, Cpu, Download, RefreshCw, ShieldCheck } from 'lucide-react';
 import AnnotatedViewer from './components/AnnotatedViewer';
 import ChennaiMap from './components/ChennaiMap';
 import AgentPanel from './components/AgentPanel';
+import { supabase } from './supabaseClient';
+import Auth from './components/Auth';
 
 export default function App() {
+  const [session, setSession] = useState(null);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => setSession(session));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  if (!session) return <Auth />;
+  return <Dashboard />;
+}
+
+function Dashboard() {
   const [dashboard, setDashboard] = useState({
     incidents: [],
     detections: [],
@@ -138,11 +155,10 @@ export default function App() {
 
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                mpe_summary?.pass
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-red-500/40 bg-red-500/15 text-red-300'
-              }`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${mpe_summary?.pass
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-red-500/40 bg-red-500/15 text-red-300'
+                }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               Avg Error: {mpe_summary?.avg_error_m ?? 0}m / Target &lt;= 10m{' '}
@@ -166,6 +182,13 @@ export default function App() {
             >
               <Download className="h-3.5 w-3.5" /> Export CSV
             </a>
+            <button
+              type="button"
+              onClick={() => supabase.auth.signOut()}
+              className="px-3 py-1.5 bg-red-600/80 hover:bg-red-500 text-white text-xs rounded-lg font-medium"
+            >
+              Logout
+            </button>
             <button
               type="button"
               onClick={loadDashboard}
