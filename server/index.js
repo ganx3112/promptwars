@@ -5,7 +5,16 @@ import { createClient } from '@supabase/supabase-js';
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ALLOWED_SOURCES = new Set(['UAV_Edge', 'Satellite_SAR', 'Hyperspectral']);
 
 const PORT = process.env.PORT || 5000;
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -144,7 +153,14 @@ app.post('/api/analyze', async (req, res) => {
       focal_length_mm = 24,
     } = req.body || {};
 
-    if (!incident_id) return res.status(400).json({ error: 'incident_id is required' });
+    if (!incident_id || !UUID_REGEX.test(String(incident_id))) {
+      return res.status(400).json({ error: 'Valid incident_id UUID is required' });
+    }
+    const safeSource = ALLOWED_SOURCES.has(source_type) ? source_type : 'UAV_Edge';
+    const safeAlt = Math.min(5000, Math.max(20, Number(altitude_m) || 120));
+    const safePitch = Math.min(90, Math.max(-90, Number(pitch_deg) ?? -65));
+    const safeYaw = Math.min(360, Math.max(-360, Number(yaw_deg) || 0));
+    const safeFocal = Math.min(200, Math.max(8, Number(focal_length_mm) || 24));
 
     const [{ data: incident, error: incErr }, { data: resources, error: resErr }] = await Promise.all([
       supabase.from('incidents').select('*').eq('id', incident_id).single(),
@@ -168,10 +184,10 @@ app.post('/api/analyze', async (req, res) => {
       const geo = computeNavicProjection({
         uav_navic_lat: baseLat,
         uav_navic_lng: baseLng,
-        altitude_m,
-        pitch_deg,
-        yaw_deg,
-        focal_length_mm,
+        altitude_m: safeAlt,
+        pitch_deg: safePitch,
+        yaw_deg: safeYaw,
+        focal_length_mm: safeFocal,
         bbox: tpl.bounding_box,
       });
       return {
@@ -182,7 +198,7 @@ app.post('/api/analyze', async (req, res) => {
         navic_lng: geo.navic_lng,
         positional_error_m: geo.positional_error_m,
         confidence: tpl.confidence,
-        source_type,
+        source_type: safeSource,
       };
     });
 
@@ -214,13 +230,13 @@ app.post('/api/analyze', async (req, res) => {
       {
         incident_id,
         agent_name: 'Vision_Agent',
-        reasoning: `Processed ${source_type} stream at ${altitude_m}m AGL (pitch ${pitch_deg}deg, yaw ${yaw_deg}deg) on Jetson Orin Nano Edge (28.4 FPS). Detected 1 stranded person cluster, 1 submerged vehicle, 1 damaged structure, and 1 inundated arterial.`,
+        reasoning: `Processed ${safeSource} stream at ${safeAlt}m AGL (pitch ${safePitch}deg, yaw ${safeYaw}deg) on Jetson Orin Nano Edge (28.4 FPS). Detected 1 stranded person cluster, 1 submerged vehicle, 1 damaged structure, and 1 inundated arterial.`,
         recommendation: `Lock NavIC IRNSS L5/S-band markers (avg error ${avgErr}m <= 10m target) and cue extraction teams to ${insertedDetections[0].navic_lat}N, ${insertedDetections[0].navic_lng}E.`,
       },
       {
         incident_id,
         agent_name: 'Damage_Agent',
-        reasoning: `Multi-temporal Pre vs. Post ${source_type} comparison over ${incident.zone_name} reveals severe waterlogging (>1.2m), compromised ground-floor masonry, and complete carriageway submergence.`,
+        reasoning: `Multi-temporal Pre vs. Post ${safeSource} comparison over ${incident.zone_name} reveals severe waterlogging (>1.2m), compromised ground-floor masonry, and complete carriageway submergence.`,
         recommendation: `Maintain ${incident.severity} priority classification for ${incident.zone_name} (${incident.affected_pop.toLocaleString()} exposed residents).`,
       },
       {
@@ -267,8 +283,8 @@ app.post('/api/analyze', async (req, res) => {
 app.post('/api/dispatch', async (req, res) => {
   try {
     const { resource_id, incident_id } = req.body || {};
-    if (!resource_id || !incident_id) {
-      return res.status(400).json({ error: 'resource_id and incident_id are required' });
+    if (!resource_id || !incident_id || !UUID_REGEX.test(String(resource_id)) || !UUID_REGEX.test(String(incident_id))) {
+      return res.status(400).json({ error: 'Valid resource_id and incident_id UUIDs are required' });
     }
 
     const [resUpdate, incUpdate] = await Promise.all([
@@ -372,5 +388,5 @@ app.get('/api/export/csv', async (_req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`NavIC-Guard Chennai API listening on http://localhost:${PORT}`);
+  console.info(`NavIC-Guard Chennai API listening on http://localhost:${PORT}`);
 });

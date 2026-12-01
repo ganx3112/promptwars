@@ -349,7 +349,12 @@ export async function fetchApiJson(url, options) {
   return JSON.parse(text);
 }
 
-function computeNavicProjection({
+/**
+ * Projects a normalized detection bounding box center onto WGS84 coordinates using NavIC pinhole geometry.
+ * @param {object} params
+ * @returns {{ navic_lat: number, navic_lng: number, positional_error_m: number }}
+ */
+export function computeNavicProjection({
   uav_navic_lat,
   uav_navic_lng,
   altitude_m,

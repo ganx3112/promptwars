@@ -86,35 +86,47 @@ function MapFocusHandler({ selectedIncident }) {
   return null;
 }
 
+/**
+ * Interactive React-Leaflet tactical GIS map displaying Chennai disaster sectors,
+ * NavIC georeferenced detections with uncertainty circles, hospitals, rescue units,
+ * and blocked vs. accessible routing corridors.
+ */
 export default function ChennaiMap({ incidents, detections, resources, selectedIncidentId, onSelectIncident }) {
   const selectedIncident = incidents.find((i) => i.id === selectedIncidentId);
 
   return (
-    <section className="flex flex-col gap-2.5 rounded-xl border border-slate-800 bg-slate-900/80 p-3.5 shadow-lg">
+    <section
+      aria-labelledby="map-heading"
+      className="flex flex-col gap-2.5 rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 shadow-lg"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <MapPin className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold tracking-wide text-slate-100 uppercase">
+          <MapPin className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+          <h2 id="map-heading" className="text-sm font-semibold tracking-wide text-slate-100 uppercase">
             Chennai Tactical GIS &amp; NavIC Overlay
           </h2>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-300">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-4 border-t-2 border-dashed border-red-500" /> Blocked Road
+            <span className="h-2 w-4 border-t-2 border-dashed border-red-500" aria-hidden="true" /> Blocked Road
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-4 border-t-2 border-emerald-400" /> Rescue Route
+            <span className="h-2 w-4 border-t-2 border-emerald-400" aria-hidden="true" /> Rescue Route
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" /> Hospital
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" aria-hidden="true" /> Hospital
           </span>
         </div>
       </div>
 
-      <div className="h-[520px] w-full overflow-hidden rounded-lg border border-slate-800">
+      <div
+        role="region"
+        aria-label="Chennai Tactical Disaster Map"
+        className="h-[520px] w-full overflow-hidden rounded-lg border border-slate-800"
+      >
         <MapContainer center={[13.0827, 80.2707]} zoom={12} className="h-full w-full">
           <TileLayer
-            attribution="&copy; OpenStreetMap &copy; CARTO"
+            attribution="&copy; OpenStreetMap contributors"
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
           <MapFocusHandler selectedIncident={selectedIncident} />
@@ -149,7 +161,7 @@ export default function ChennaiMap({ incidents, detections, resources, selectedI
               <Popup>
                 <div className="text-xs">
                   <div className="font-semibold text-emerald-300">{h.name}</div>
-                  <div className="text-slate-300">{h.note}</div>
+                  <div className="text-slate-200">{h.note}</div>
                 </div>
               </Popup>
             </CircleMarker>

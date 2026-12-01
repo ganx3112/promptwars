@@ -3,8 +3,9 @@ import { Activity, Cpu, Download, RefreshCw, ShieldCheck } from 'lucide-react';
 import AnnotatedViewer from './components/AnnotatedViewer';
 import ChennaiMap from './components/ChennaiMap';
 import AgentPanel from './components/AgentPanel';
-import { supabase } from './supabaseClient';
 import Auth from './components/Auth';
+import ErrorBoundary from './components/ErrorBoundary';
+import { supabase } from './supabaseClient';
 import {
   INITIAL_FALLBACK_DATA,
   applyUnitDeployments,
@@ -18,23 +19,51 @@ import {
   writeStoredAgentLogs,
   writeStoredDeployments,
 } from './fallbackEngine';
+import {
+  validateAgentLogPayload,
+  validateDeploymentPayload,
+  validateTelemetryParams,
+} from './validation';
 
+/**
+ * Root NavIC-Guard Chennai application wrapped in an ErrorBoundary and Supabase Auth gate.
+ */
 export default function App() {
   const [session, setSession] = useState(null);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => setSession(session));
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
+    let mounted = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (mounted) setSession(data?.session ?? null);
+      })
+      .catch((err) => {
+        console.error('Failed to read Supabase session:', err);
+      });
+
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
     });
-    return () => subscription.unsubscribe();
+
+    return () => {
+      mounted = false;
+      data?.subscription?.unsubscribe();
+    };
   }, []);
 
-  if (!session) return <Auth />;
-  return <Dashboard />;
+  return (
+    <ErrorBoundary>
+      {session ? <Dashboard /> : <Auth />}
+    </ErrorBoundary>
+  );
 }
 
-function Dashboard() {
+/**
+ * Main dark-mode tactical command center coordinating NavIC perception,
+ * GIS mapping, 4-agent reasoning, and Supabase/localStorage unit dispatch.
+ */
+export function Dashboard() {
   const [dashboard, setDashboard] = useState(INITIAL_FALLBACK_DATA);
   const [selectedIncidentId, setSelectedIncidentId] = useState(INITIAL_FALLBACK_DATA.incidents[0].id);
   const [sourceType, setSourceType] = useState('UAV_Edge');
@@ -50,27 +79,32 @@ function Dashboard() {
   const [analyzing, setAnalyzing] = useState(false);
   const [deployingId, setDeployingId] = useState(null);
   const [resettingUnits, setResettingUnits] = useState(false);
+  const [validationError, setValidationError] = useState('');
   const [edgeStats, setEdgeStats] = useState({ device: 'Jetson Orin Nano Edge', fps: 28.4, inference_ms: 35 });
 
   const loadPersistedState = useCallback(async () => {
     const storedDeployments = readStoredDeployments();
     const storedLogs = readStoredAgentLogs();
 
-    const [depRes, logsRes] = await Promise.all([
-      supabase.from('unit_deployments').select('*'),
-      supabase.from('agent_logs').select('*').order('created_at', { ascending: false }).limit(50),
-    ]);
-
     let deploymentRows = storedDeployments;
-    if (!depRes.error && Array.isArray(depRes.data) && depRes.data.length > 0) {
-      deploymentRows = depRes.data;
-      writeStoredDeployments(deploymentRows);
-    }
-
     let agentLogs = storedLogs;
-    if (!logsRes.error && Array.isArray(logsRes.data) && logsRes.data.length > 0) {
-      agentLogs = logsRes.data;
-      writeStoredAgentLogs(agentLogs);
+
+    try {
+      const [depRes, logsRes] = await Promise.all([
+        supabase.from('unit_deployments').select('*'),
+        supabase.from('agent_logs').select('*').order('created_at', { ascending: false }).limit(50),
+      ]);
+
+      if (!depRes.error && Array.isArray(depRes.data) && depRes.data.length > 0) {
+        deploymentRows = depRes.data;
+        writeStoredDeployments(deploymentRows);
+      }
+      if (!logsRes.error && Array.isArray(logsRes.data) && logsRes.data.length > 0) {
+        agentLogs = logsRes.data;
+        writeStoredAgentLogs(agentLogs);
+      }
+    } catch (err) {
+      console.error('Supabase persistence read fell back to localStorage:', err);
     }
 
     return { deploymentRows, agentLogs };
@@ -86,8 +120,7 @@ function Dashboard() {
 
       const baseIncidents = apiData?.incidents?.length ? apiData.incidents : INITIAL_FALLBACK_DATA.incidents;
       const baseDetections = apiData?.detections?.length ? apiData.detections : INITIAL_FALLBACK_DATA.detections;
-      const baseResources = INITIAL_FALLBACK_DATA.resources;
-      const mergedResources = applyUnitDeployments(baseResources, deploymentRows, baseIncidents);
+      const mergedResources = applyUnitDeployments(INITIAL_FALLBACK_DATA.resources, deploymentRows, baseIncidents);
       const resolvedLogs = agentLogs.length
         ? agentLogs
         : apiData?.agent_logs?.length
@@ -111,6 +144,9 @@ function Dashboard() {
           uav_navic_lng: first.lng,
         }));
       }
+    } catch (err) {
+      console.error('Dashboard load fallback activated:', err);
+      setDashboard((prev) => (prev.incidents?.length ? prev : INITIAL_FALLBACK_DATA));
     } finally {
       setLoading(false);
     }
@@ -122,6 +158,7 @@ function Dashboard() {
 
   const handleSelectIncident = (incidentId) => {
     setSelectedIncidentId(incidentId);
+    setValidationError('');
     const inc = dashboard.incidents.find((i) => i.id === incidentId);
     if (inc) {
       setTelemetryParams((prev) => ({
@@ -133,16 +170,23 @@ function Dashboard() {
   };
 
   const handleChangeTelemetry = (key, value) => {
-    setTelemetryParams((prev) => ({ ...prev, [key]: Number(value) }));
+    setValidationError('');
+    setTelemetryParams((prev) => ({ ...prev, [key]: value === '' ? '' : Number(value) }));
   };
 
   const handleRunAnalysis = async () => {
-    if (!selectedIncidentId) return;
-    const payload = {
+    const check = validateTelemetryParams({
       incident_id: selectedIncidentId,
       source_type: sourceType,
       ...telemetryParams,
-    };
+    });
+    if (!check.valid) {
+      setValidationError(check.error);
+      return;
+    }
+
+    setValidationError('');
+    const payload = check.normalized;
 
     try {
       setAnalyzing(true);
@@ -157,27 +201,31 @@ function Dashboard() {
       const result = runStandaloneAnalysis(dashboard, payload);
       setDashboard(result.dashboard);
       if (result.telemetry) setEdgeStats(result.telemetry);
-
       writeStoredAgentLogs(result.dashboard.agent_logs);
 
-      const supabaseLogsPayload = result.newLogs.map((l) => ({
-        incident_id: l.incident_id,
-        agent_name: l.agent_name,
-        reasoning: l.reasoning,
-        recommendation: l.recommendation,
-      }));
-      const { data: insertedLogs } = await supabase
-        .from('agent_logs')
-        .insert(supabaseLogsPayload)
-        .select();
+      try {
+        const validLogs = result.newLogs
+          .map((l) => validateAgentLogPayload(l))
+          .filter((r) => r.valid)
+          .map((r) => r.payload);
 
-      if (Array.isArray(insertedLogs) && insertedLogs.length > 0) {
-        const localIds = new Set(result.newLogs.map((l) => l.id));
-        setDashboard((prev) => {
-          const nextLogs = [...insertedLogs, ...prev.agent_logs.filter((x) => !localIds.has(x.id))];
-          writeStoredAgentLogs(nextLogs);
-          return { ...prev, agent_logs: nextLogs };
-        });
+        if (validLogs.length > 0) {
+          const { data: insertedLogs, error: insertErr } = await supabase
+            .from('agent_logs')
+            .insert(validLogs)
+            .select();
+
+          if (!insertErr && Array.isArray(insertedLogs) && insertedLogs.length > 0) {
+            const localIds = new Set(result.newLogs.map((l) => l.id));
+            setDashboard((prev) => {
+              const nextLogs = [...insertedLogs, ...prev.agent_logs.filter((x) => !localIds.has(x.id))];
+              writeStoredAgentLogs(nextLogs);
+              return { ...prev, agent_logs: nextLogs };
+            });
+          }
+        }
+      } catch (dbErr) {
+        console.error('Supabase agent_logs insert failed, retained localStorage state:', dbErr);
       }
     } finally {
       setAnalyzing(false);
@@ -190,34 +238,32 @@ function Dashboard() {
     const incident = dashboard.incidents.find((i) => i.id === selectedIncidentId);
     if (!unit) return;
 
-    const sector = incident?.zone_name || 'Chennai';
-    const deployedAt = new Date().toISOString();
+    const validated = validateDeploymentPayload({
+      unit_id: unit.id,
+      unit_name: unit.unit_name,
+      sector: incident?.zone_name || 'Chennai',
+      status: 'Deployed',
+      deployed_at: new Date().toISOString(),
+    });
+    if (!validated.valid) return;
 
     try {
       setDeployingId(resourceId);
-
-      // Update UI & localStorage immediately
       setDashboard((prev) => runStandaloneDispatch(prev, resourceId, selectedIncidentId));
 
-      const existingStored = readStoredDeployments().filter((d) => String(d.unit_id) !== String(unit.id));
-      const deploymentRow = {
-        unit_id: String(unit.id),
-        unit_name: unit.unit_name,
-        sector,
-        status: 'Deployed',
-        deployed_at: deployedAt,
-      };
-      writeStoredDeployments([...existingStored, deploymentRow]);
+      const existingStored = readStoredDeployments().filter((d) => String(d.unit_id) !== validated.payload.unit_id);
+      writeStoredDeployments([...existingStored, validated.payload]);
 
-      // Persist to Supabase unit_deployments + optional backend API
       await Promise.allSettled([
-        supabase.from('unit_deployments').upsert(deploymentRow, { onConflict: 'unit_id' }),
+        supabase.from('unit_deployments').upsert(validated.payload, { onConflict: 'unit_id' }),
         fetchApiJson('/api/dispatch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ resource_id: resourceId, incident_id: selectedIncidentId }),
         }),
       ]);
+    } catch (err) {
+      console.error('Unit deployment sync error:', err);
     } finally {
       setDeployingId(null);
     }
@@ -226,13 +272,18 @@ function Dashboard() {
   const handleResetUnits = async () => {
     try {
       setResettingUnits(true);
-      const resetRows = dashboard.resources.map((unit) => ({
-        unit_id: String(unit.id),
-        unit_name: unit.unit_name,
-        sector: 'Standby',
-        status: 'Available',
-        deployed_at: null,
-      }));
+      const resetRows = dashboard.resources
+        .map((unit) =>
+          validateDeploymentPayload({
+            unit_id: unit.id,
+            unit_name: unit.unit_name,
+            sector: 'Standby',
+            status: 'Available',
+            deployed_at: null,
+          })
+        )
+        .filter((res) => res.valid)
+        .map((res) => res.payload);
 
       writeStoredDeployments(resetRows);
       setDashboard((prev) => ({
@@ -245,7 +296,12 @@ function Dashboard() {
         })),
       }));
 
-      await supabase.from('unit_deployments').upsert(resetRows, { onConflict: 'unit_id' });
+      const { error: resetErr } = await supabase
+        .from('unit_deployments')
+        .upsert(resetRows, { onConflict: 'unit_id' });
+      if (resetErr) console.error('Supabase unit_deployments reset error:', resetErr);
+    } catch (err) {
+      console.error('Failed to reset units:', err);
     } finally {
       setResettingUnits(false);
     }
@@ -279,6 +335,14 @@ function Dashboard() {
     URL.revokeObjectURL(downloadUrl);
   };
 
+  const handleLogout = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.error('Sign out failed:', err);
+    }
+  };
+
   const { mpe_summary } = dashboard;
 
   return (
@@ -287,65 +351,66 @@ function Dashboard() {
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-500/40 bg-cyan-500/10 text-cyan-400">
-              <Activity className="h-5 w-5" />
+              <Activity className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h1 className="text-base font-bold tracking-tight text-slate-100">
                 NavIC-Guard Chennai | ISRO DMS &amp; Indian Navy IRNSS
               </h1>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-300">
                 Agentic AI Disaster Assessment, NavIC Georeferencing &amp; Coastal Emergency Dispatch
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <nav aria-label="Command actions" className="flex flex-wrap items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${mpe_summary?.pass
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : 'border-red-500/40 bg-red-500/15 text-red-300'
-                }`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+                mpe_summary?.pass
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-red-500/40 bg-red-500/15 text-red-300'
+              }`}
             >
-              <ShieldCheck className="h-3.5 w-3.5" />
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
               Avg Error: {mpe_summary?.avg_error_m ?? 0}m / Target &lt;= 10m{' '}
               {mpe_summary?.pass ? 'PASS' : 'CHECK'}
             </span>
 
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-300">
-              <Cpu className="h-3.5 w-3.5" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-200">
+              <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
               {edgeStats.device}: {edgeStats.fps} FPS ({edgeStats.inference_ms}ms)
             </span>
 
             <button
               type="button"
               onClick={() => handleExport('geojson')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-cyan-400 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
             >
-              <Download className="h-3.5 w-3.5" /> Export GeoJSON
+              <Download className="h-3.5 w-3.5" aria-hidden="true" /> Export GeoJSON
             </button>
             <button
               type="button"
               onClick={() => handleExport('csv')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-emerald-400 hover:text-emerald-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
             >
-              <Download className="h-3.5 w-3.5" /> Export CSV
+              <Download className="h-3.5 w-3.5" aria-hidden="true" /> Export CSV
             </button>
             <button
               type="button"
-              onClick={() => supabase.auth.signOut()}
-              className="px-3 py-1.5 bg-red-600/80 hover:bg-red-500 text-white text-xs rounded-lg font-medium"
+              onClick={handleLogout}
+              className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs rounded-lg font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
             >
               Logout
             </button>
             <button
               type="button"
               onClick={loadDashboard}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
-              title="Refresh Dashboard"
+              aria-label="Refresh Dashboard"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
             >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             </button>
-          </div>
+          </nav>
         </div>
       </header>
 
@@ -362,6 +427,7 @@ function Dashboard() {
             onChangeTelemetry={handleChangeTelemetry}
             onRunAnalysis={handleRunAnalysis}
             analyzing={analyzing}
+            validationError={validationError}
           />
         </div>
 
